@@ -1,90 +1,93 @@
 library(ggplot2)
 
+# ── User settings ─────────────────────────────────────────────────────────────
 setwd("put your wd here")
-xy<-read.csv("input file name  here.csv",sep=",")
-x<-as.matrix(xy[,1]) # select column where the data is
-nrow(x)
+xy <- read.csv("input file name here.csv", sep = ",")
+
+# Select the column that contains the 1-D variable of interest
+x <- as.matrix(xy[, 1])
+n <- nrow(x)
+
+cat("n =", n, "\n")
 summary(x)
 
-plot<-ggplot(data = xy,aes(x=xy$x1))+
-  geom_histogram(bins = 15,fill="lightgreen")
-plot
+# Histogram of the raw data (avoid using $ inside aes())
+p_hist <- ggplot(data = xy, aes(x = x1)) +
+  geom_histogram(bins = 15, fill = "lightgreen") +
+  labs(title = "Raw data histogram")
+print(p_hist)
 
-n<-nrow(x)
-n
-k=60 ;
+# ── kNN parameter ─────────────────────────────────────────────────────────────
+# k must be < n; a common heuristic is k ~ sqrt(n)
+k <- min(60L, n - 1L)
+cat("Using k =", k, "\n")
 
-dx<-as.matrix(dist(x,p=2))
-head(dx)
+# ── Pairwise distance matrix ───────────────────────────────────────────────────
+dx <- as.matrix(dist(x, method = "euclidean"))
 
-fx<-0
+# ── kNN density estimate: f(x_i) = 1 / d_k(x_i)^2 ───────────────────────────
+# Guard against zero distances (duplicate points) with a small epsilon
+eps <- .Machine$double.eps
 
-for(i in 1:n) {
-  zz <- dx[,i]
-  dv<-sort(t(zz))
-  fx[i]<-1/(dv[k]^2)
+fx <- numeric(n)
+for (i in seq_len(n)) {
+  dv       <- sort(dx[, i])          # distances from point i, ascending
+  dk       <- max(dv[k + 1L], eps)   # k-th NN distance (skip self = dv[1]=0)
+  fx[i]    <- 1 / dk^2
 }
 
-#xfx
-xfx = cbind(1:n,x,fx) 
+# Combine index, x-value, and density estimate
+xfx <- data.frame(nr = seq_len(n), x = x[, 1], fx = fx)
 
-nm=cbind("n","x","fx")
+# ── Mode-seeking: gradient ascent on kNN density ──────────────────────────────
+pointval <- integer(n)
 
-colnames(xfx) <- nm
-#  xfx
+for (i in seq_len(n)) {
+  flag <- FALSE
+  nn   <- i
+  kk   <- 0L
+  obs  <- NA_integer_
 
+  while (!flag) {
+    kk  <- kk + 1L
 
-pointval<-0
-ii<-c("**********")
-#  ii
+    # Attach distances from current node nn to all points
+    zz            <- cbind(d = dx[, nn], xfx)
+    zz_sorted     <- zz[order(zz$d), ]          # nearest neighbours first
 
-for(i in 1:n) {
-  flag<-0 
-  nn<-i
-  kk<-0
-  obs<-1
-  while (flag==0) {    
-    kk<-kk+1   
-    zz <- cbind(dx[,nn],xfx) 
-    colnames(zz)<- c("d","nr","x","fx")
-    dv<-zz[order(zz[,1]),]
-    dvc <-  t(dv[1:k,4])
-    ss<-which.max(dvc)
-    nn<-dv[ss,2]
-    if(nn==obs){flag<-1}
-    if(kk==n){flag<-1}
-    obs<-nn
+    # Among the k nearest neighbours, find the one with the highest density
+    top_k <- zz_sorted[seq_len(k + 1L), ]       # +1 because row 1 is self (d=0)
+    top_k <- top_k[-1L, ]                        # remove self
+    ss    <- which.max(top_k$fx)
+    nn    <- top_k$nr[ss]
+
+    # Converged if we return to the same node, or safety limit reached
+    if (!is.na(obs) && nn == obs) flag <- TRUE
+    if (kk >= n)                  flag <- TRUE
+    obs <- nn
   }
-  pointval[i] <- dv[ss,2]
+  pointval[i] <- nn
 }
 
+# ── Results ───────────────────────────────────────────────────────────────────
+fres <- data.frame(x      = x[, 1],
+                   pointto = pointval,
+                   obs     = seq_len(n))
 
-pval<-as.matrix(pointval)
-# pval
-
-fres <- cbind(x,pval,1:n) 
-colnames(fres)<-c("x","pointto" ,"obs");
-#  fres
 summary(fres)
-dd=as.data.frame(fres)
-table(dd$pointto)
+print(table(fres$pointto))
 
-pmodes<-unique(fres[,2])
-View(pmodes)
-modes<-cbind(pmodes,x[pmodes]) 
-modes  
+# Mode locations: unique convergence points
+pmodes <- sort(unique(fres$pointto))
+modes  <- data.frame(index   = pmodes,
+                     x_value = x[pmodes, 1])
+print(modes)
 
-# plot(xfx[,2],xfx[,3])
-
-
-plotx<-as.data.frame(cbind(xfx,fres[,2]))
-#plotx
-
-
-
-p <- ggplot(plotx, aes(x, fx)) + geom_point() + geom_vline(xintercept = modes[,2], col="brown2") +labs(title="knn density plot + modes")
-p
-
-
-
-
+# ── Final plot: kNN density with mode lines ───────────────────────────────────
+p <- ggplot(xfx, aes(x = x, y = fx)) +
+  geom_point() +
+  geom_vline(xintercept = modes$x_value, colour = "brown2", linetype = "dashed") +
+  labs(title = "kNN density estimate with modes",
+       x     = "x",
+       y     = "f(x)  [kNN density]")
+print(p)
