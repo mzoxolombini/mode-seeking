@@ -1,55 +1,63 @@
-# ClusteringAlgorithms
+# mode-seeking
 
-A collection of clustering algorithms implemented in R, with a focus on **mode-seeking algorithms**.
+k-nearest neighbour mode seeking in R. It finds clusters by locating the peaks in the data's density, so you don't tell it how many clusters there are.
 
-## Overview
+![Three clusters found in the bivariate dataset](results/mode2_clusters.png)
 
-This repository contains implementations of clustering algorithms that identify natural groupings within data. Mode-seeking algorithms find clusters by locating high-density regions in the data distribution.
+## How it works
 
-`Mode1` considers a **univariate** clustering case, whereas `Mode2` considers a **bivariate** case. For each dataset, k-NN mode-seeking based clustering is used to perform an appropriate clustering of the observations.
+1. Estimate the density at each point from the distance to its k-th nearest neighbour. A short distance means a crowded area.
+2. Move each point to the densest point among itself and its k nearest neighbours.
+3. Repeat until nothing moves. The points where the walks end are the modes, and points that reach the same mode form one cluster.
 
-### For each dataset, the following are provided:
-- **a.** The estimated k-NN density estimate
-- **b.** The k-NN based clustering solution
-- **c.** Interpretation of the results
+## Results
 
-## Algorithms Included
+| Dataset | Points | k | Modes found at | Cluster sizes |
+|---|---|---|---|---|
+| `mode1` (univariate) | 1500 | 200 | 98.7, 146.0, 186.3 | 672, 298, 530 |
+| `mode2` (bivariate) | 1500 | 100 | (96.0, 203.7), (106.2, 99.2), (146.6, 148.0) | 458, 616, 426 |
 
-- **k-NN Mode Seeking** – A density-based clustering approach using k-nearest neighbours to estimate density and identify modes (cluster centres).
-- *(Additional algorithms may be added over time)*
+The choice of k matters. A small k picks up small bumps in the density and reports them as extra modes.
 
-## Requirements
+| k | Modes in `mode1` | Modes in `mode2` |
+|---|---|---|
+| 60 | 13 | 4 |
+| 100 | 9 | 3 |
+| 150 | 8 | 3 |
+| 200 | 3 | 3 |
 
-- R (version 4.0 or higher recommended)
-- Required R packages (install as needed):
-  ```r
-  install.packages(c("ggplot2", "dplyr"))
-  ```
+## Run it
 
-## Usage
-
-Clone the repository and source the relevant R scripts:
+You need R 4.0 or later.
 
 ```r
-# Clone the repo
-# git clone https://github.com/mzoxolombini/ClusteringAlgorithms.git
-
-# Source a script
-source("path/to/algorithm.R")
+install.packages(c("ggplot2", "readxl"))
 ```
 
-## Repository Structure
+```bash
+git clone https://github.com/mzoxolombini/mode-seeking.git
+cd mode-seeking
+Rscript q_knn_class.R                        # both datasets
+Rscript q_knn_class.R data/mode2.xlsx 150    # one dataset, your own k
+```
+
+Plots and cluster labels are written to `results/`.
+
+## Files
 
 ```
-ClusteringAlgorithms/
-├── README.md
-└── *.R          # R scripts implementing clustering algorithms
+mode-seeking/
+├── q_knn_class.R    # the method, plots and command line
+├── data/
+│   ├── mode1.xlsx   # univariate data
+│   └── mode2.xlsx   # bivariate data
+└── results/         # cluster plots
 ```
 
 ## License
 
-This project is currently unlicensed. All rights reserved by the author.
+No license. All rights reserved by the author.
 
 ## Author
 
-**mzoxolombini** – [GitHub Profile](https://github.com/mzoxolombini)
+Mzoxolo Mbini · [Website](https://mzoxolombini.github.io) · [GitHub](https://github.com/mzoxolombini)

@@ -1,93 +1,100 @@
-library(ggplot2)
+# k-NN mode seeking clustering
+#
+# Usage, from the root of the repo:
+#   Rscript q_knn_class.R                          both datasets, default k
+#   Rscript q_knn_class.R data/mode2.xlsx 150      one dataset, your own k
+#
+# Plots and cluster labels are written to results/.
 
-# ── User settings ─────────────────────────────────────────────────────────────
-setwd("put your wd here")
-xy <- read.csv("input file name here.csv", sep = ",")
+suppressPackageStartupMessages({
+  library(ggplot2)
+  library(readxl)
+})
 
-# Select the column that contains the 1-D variable of interest
-x <- as.matrix(xy[, 1])
-n <- nrow(x)
-
-cat("n =", n, "\n")
-summary(x)
-
-# Histogram of the raw data (avoid using $ inside aes())
-p_hist <- ggplot(data = xy, aes(x = x1)) +
-  geom_histogram(bins = 15, fill = "lightgreen") +
-  labs(title = "Raw data histogram")
-print(p_hist)
-
-# ── kNN parameter ─────────────────────────────────────────────────────────────
-# k must be < n; a common heuristic is k ~ sqrt(n)
-k <- min(60L, n - 1L)
-cat("Using k =", k, "\n")
-
-# ── Pairwise distance matrix ───────────────────────────────────────────────────
-dx <- as.matrix(dist(x, method = "euclidean"))
-
-# ── kNN density estimate: f(x_i) = 1 / d_k(x_i)^2 ───────────────────────────
-# Guard against zero distances (duplicate points) with a small epsilon
-eps <- .Machine$double.eps
-
-fx <- numeric(n)
-for (i in seq_len(n)) {
-  dv       <- sort(dx[, i])          # distances from point i, ascending
-  dk       <- max(dv[k + 1L], eps)   # k-th NN distance (skip self = dv[1]=0)
-  fx[i]    <- 1 / dk^2
+# ── Data ──────────────────────────────────────────────────────────────────────
+# Keeps the numeric rows and drops any title or header rows above them.
+read_points <- function(path) {
+  raw <- suppressMessages(read_excel(path, col_names = FALSE, col_types = "text"))
+  x   <- suppressWarnings(sapply(raw, as.numeric))
+  x   <- matrix(x, ncol = ncol(raw))
+  x   <- x[stats::complete.cases(x), , drop = FALSE]
+  colnames(x) <- if (ncol(x) == 1) "x" else paste0("x", seq_len(ncol(x)))
+  x
 }
 
-# Combine index, x-value, and density estimate
-xfx <- data.frame(nr = seq_len(n), x = x[, 1], fx = fx)
+# ── Method ────────────────────────────────────────────────────────────────────
+knn_mode_seeking <- function(x, k) {
+  n <- nrow(x)
+  p <- ncol(x)
+  stopifnot(k >= 1, k < n)
 
-# ── Mode-seeking: gradient ascent on kNN density ──────────────────────────────
-pointval <- integer(n)
+  dx <- as.matrix(dist(x))
 
-for (i in seq_len(n)) {
-  flag <- FALSE
-  nn   <- i
-  kk   <- 0L
-  obs  <- NA_integer_
+  # k-NN density: f(x_i) = k / (n * V_p * d_k(x_i)^p), where d_k is the distance
+  # to the k-th nearest neighbour and V_p is the volume of the unit ball.
+  d_k <- apply(dx, 2, function(d) sort(d)[k + 1])      # position 1 is the point itself
+  d_k <- pmax(d_k, .Machine$double.eps)                # guard against duplicates
+  v_p <- pi^(p / 2) / gamma(p / 2 + 1)
+  fx  <- k / (n * v_p * d_k^p)
 
-  while (!flag) {
-    kk  <- kk + 1L
+  # Each point moves to the densest point among itself and its k neighbours.
+  # Including the point itself is what lets a peak stay a peak.
+  rank_fx <- rank(fx, ties.method = "first")
+  up <- vapply(seq_len(n), function(i) {
+    near <- order(dx[, i])[seq_len(k + 1)]
+    near <- union(i, near)
+    near[which.max(rank_fx[near])]
+  }, integer(1))
 
-    # Attach distances from current node nn to all points
-    zz            <- cbind(d = dx[, nn], xfx)
-    zz_sorted     <- zz[order(zz$d), ]          # nearest neighbours first
+  # Follow the moves until every point has reached a mode.
+  mode_of <- up
+  while (any(up[mode_of] != mode_of)) mode_of <- up[mode_of]
 
-    # Among the k nearest neighbours, find the one with the highest density
-    top_k <- zz_sorted[seq_len(k + 1L), ]       # +1 because row 1 is self (d=0)
-    top_k <- top_k[-1L, ]                        # remove self
-    ss    <- which.max(top_k$fx)
-    nn    <- top_k$nr[ss]
+  modes <- sort(unique(mode_of))
+  modes <- modes[do.call(order, as.data.frame(x[modes, , drop = FALSE]))]
+  list(density = fx, modes = modes, cluster = match(mode_of, modes))
+}
 
-    # Converged if we return to the same node, or safety limit reached
-    if (!is.na(obs) && nn == obs) flag <- TRUE
-    if (kk >= n)                  flag <- TRUE
-    obs <- nn
+# ── Plots ─────────────────────────────────────────────────────────────────────
+plot_clusters <- function(x, fit, title) {
+  df    <- data.frame(x, density = fit$density, cluster = factor(fit$cluster))
+  peaks <- df[fit$modes, ]
+  base  <- if (ncol(x) == 1) {
+    ggplot(df, aes(x, density, colour = cluster)) +
+      geom_vline(data = peaks, aes(xintercept = x), linetype = "dashed")
+  } else {
+    ggplot(df, aes(x1, x2, colour = cluster)) + coord_equal()
   }
-  pointval[i] <- nn
+  base + geom_point(size = 1, alpha = 0.7) +
+    geom_point(data = peaks, colour = "black", shape = 17, size = 4) +
+    labs(title = title, subtitle = "Triangles mark the modes") +
+    theme_minimal()
 }
 
-# ── Results ───────────────────────────────────────────────────────────────────
-fres <- data.frame(x      = x[, 1],
-                   pointto = pointval,
-                   obs     = seq_len(n))
+# ── Run ───────────────────────────────────────────────────────────────────────
+run <- function(path, k) {
+  name <- tools::file_path_sans_ext(basename(path))
+  x    <- read_points(path)
+  fit  <- knn_mode_seeking(x, k)
 
-summary(fres)
-print(table(fres$pointto))
+  cat(sprintf("\n%s: n = %d, k = %d, modes = %d\n", name, nrow(x), k, length(fit$modes)))
+  print(data.frame(cluster = seq_along(fit$modes),
+                   x[fit$modes, , drop = FALSE],
+                   size = tabulate(fit$cluster)), row.names = FALSE)
 
-# Mode locations: unique convergence points
-pmodes <- sort(unique(fres$pointto))
-modes  <- data.frame(index   = pmodes,
-                     x_value = x[pmodes, 1])
-print(modes)
+  dir.create("results", showWarnings = FALSE)
+  write.csv(data.frame(x, density = fit$density, cluster = fit$cluster),
+            file.path("results", paste0(name, "_clusters.csv")), row.names = FALSE)
+  ggsave(file.path("results", paste0(name, "_clusters.png")),
+         plot_clusters(x, fit, sprintf("%s, k = %d", name, k)),
+         width = 7, height = 5, dpi = 150, bg = "white")
+  invisible(fit)
+}
 
-# ── Final plot: kNN density with mode lines ───────────────────────────────────
-p <- ggplot(xfx, aes(x = x, y = fx)) +
-  geom_point() +
-  geom_vline(xintercept = modes$x_value, colour = "brown2", linetype = "dashed") +
-  labs(title = "kNN density estimate with modes",
-       x     = "x",
-       y     = "f(x)  [kNN density]")
-print(p)
+args <- commandArgs(trailingOnly = TRUE)
+if (length(args) == 0) {
+  run("data/mode1.xlsx", 200)
+  run("data/mode2.xlsx", 100)
+} else {
+  run(args[1], if (length(args) > 1) as.integer(args[2]) else 100L)
+}
